@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>피아노 배음 분석기</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0d0d1a;color:#e0e0ff;font-family:'Segoe UI',sans-serif;min-height:100vh}
+header{text-align:center;padding:20px;background:linear-gradient(135deg,#1a1a3e,#0d0d1a);border-bottom:1px solid #333}
+header h1{font-size:1.6rem;color:#a0aaff;letter-spacing:2px}
+header p{color:#666;font-size:.85rem;margin-top:4px}
+.controls{display:flex;justify-content:center;gap:16px;padding:18px;flex-wrap:wrap}
+button{padding:10px 28px;border:none;border-radius:8px;cursor:pointer;font-size:.95rem;font-weight:bold;transition:all .2s}
+#startBtn{background:#4a90e2;color:#fff}
+#startBtn:hover{background:#357abd}
+#startBtn.active{background:#e25555}
+#startBtn.active:hover{background:#c23333}
+.info-bar{display:flex;justify-content:center;gap:30px;flex-wrap:wrap;padding:10px 20px;background:#111128;border-bottom:1px solid #222}
+.info-item{text-align:center}
+.info-item label{font-size:.7rem;color:#888;display:block;text-transform:uppercase;letter-spacing:1px}
+.info-item span{font-size:1.4rem;font-weight:bold;color:#a0aaff}
+#noteDisplay{color:#ffcc44;font-size:2rem}
+#freqDisplay{color:#44ffaa}
+#deviationDisplay{color:#ff9944}
+.main-content{display:flex;flex-direction:column;gap:16px;padding:16px;max-width:1400px;margin:0 auto}
+.section{background:#111128;border-radius:12px;padding:14px;border:1px solid #222}
+.section h2{font-size:.85rem;color:#888;text-transform:uppercase;letter-spacing:1px;margin-bottom:10px}
+canvas{width:100%;border-radius:6px}
+.harmonics-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
+.harmonic-card{background:#1a1a3e;border-radius:8px;padding:10px;border:1px solid #333;text-align:center;transition:all .3s}
+.harmonic-card.active{border-color:#a0aaff;background:#22224a;box-shadow:0 0 12px rgba(160,170,255,.3)}
+.harmonic-card .nth{font-size:.7rem;color:#888}
+.harmonic-card .note-name{font-size:1.1rem;font-weight:bold;color:#ffcc44}
+.harmonic-card .freq-val{font-size:.8rem;color:#44ffaa}
+.harmonic-card .interval{font-size:.7rem;color:#aaa;margin-top:2px}
+.harmonic-card .level-bar{height:4px;background:#333;border-radius:2px;margin-top:6px;overflow:hidden}
+.harmonic-card .level-fill{height:100%;background:linear-gradient(90deg,#4a90e2,#a0aaff);border-radius:2px;transition:width .2s}
+
+/* ── 건반 ── */
+.keyboard-wrapper{overflow-x:auto;padding-bottom:10px}
+.keyboard{position:relative;height:140px;display:flex;align-items:flex-start;width:max-content;}
+.w-key{
+  position:relative;
+  width:28px;height:130px;
+  background:#f5f5f5;
+  border:1px solid #999;
+  border-radius:0 0 5px 5px;
+  display:flex;align-items:flex-end;justify-content:center;
+  padding-bottom:4px;
+  font-size:.5rem;color:#555;
+  flex-shrink:0;
+  z-index:1;
+  transition:background .1s;
+}
+.b-key{
+  position:absolute;
+  width:18px;height:82px;
+  background:#1a1a1a;
+  border:1px solid #000;
+  border-radius:0 0 4px 4px;
+  z-index:2;
+  top:0;
+  transition:background .1s;
+}
+.w-key.fundamental{background:#ffcc44!important;box-shadow:0 0 12px rgba(255,204,68,.7)}
+.w-key.harmonic{background:#4a90e2!important;box-shadow:0 0 8px rgba(74,144,226,.6)}
+.b-key.fundamental{background:#cc9900!important;box-shadow:0 0 12px rgba(255,204,68,.7)}
+.b-key.harmonic{background:#1a6bbf!important;box-shadow:0 0 8px rgba(74,144,226,.6)}
+
+.legend{display:flex;gap:20px;justify-content:center;flex-wrap:wrap;padding:8px}
+.legend-item{display:flex;align-items:center;gap:6px;font-size:.8rem;color:#aaa}
+.legend-color{width:16px;height:16px;border-radius:3px}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🎹 피아노 배음 분석기</h1>
+  <p>마이크로 피아노 음을 인식하여 배음 구조를 실시간 분석합니다</p>
+</header>
+
+<div class="info-bar">
+  <div class="info-item"><label>인식된 음</label><span id="noteDisplay">--</span></div>
+  <div class="info-item"><label>기본 주파수</label><span id="freqDisplay">-- Hz</span></div>
+  <div class="info-item"><label>편차</label><span id="deviationDisplay">-- cents</span></div>
+  <div class="info-item"><label>신호 강도</label><span id="volumeDisplay">--</span></div>
+</div>
+
+<div class="controls">
+  <button id="startBtn" onclick="toggleListening()">🎤 분석 시작</button>
+</div>
+
+<div class="main-content">
+  <div class="section">
+    <h2>📊 주파수 스펙트럼</h2>
+    <canvas id="spectrumCanvas" height="120"></canvas>
+  </div>
+  <div class="section">
+    <h2>🎵 배음 목록 (기본음 포함 최대 16배음)</h2>
+    <div class="harmonics-grid" id="harmonicsGrid"></div>
+  </div>
+  <div class="section">
+    <h2>🎹 전체 88건반 표시 (A0 ~ C8)</h2>
+    <div class="legend">
+      <div class="legend-item"><div class="legend-color" style="background:#ffcc44"></div>기준음 (기본음)</div>
+      <div class="legend-item"><div class="legend-color" style="background:#4a90e2"></div>배음</div>
+    </div>
+    <div class="keyboard-wrapper">
+      <div class="keyboard" id="keyboard"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const HARMONIC_INTERVALS = [
+  '기본음(1배음)','2배음 (옥타브)','3배음 (5도+옥타브)','4배음 (2옥타브)',
+  '5배음 (장3도+2옥타브)','6배음 (5도+2옥타브)','7배음 (단7도+2옥타브, 낮음)',
+  '8배음 (3옥타브)','9배음 (장2도+3옥타브)','10배음 (장3도+3옥타브)',
+  '11배음 (삼전음+3옥타브)','12배음 (5도+3옥타브)','13배음 (단6도+3옥타브)',
+  '14배음 (단7도+3옥타브)','15배음 (장7도+3옥타브)','16배음 (4옥타브)'
+];
+
+const MIDI_MIN = 21; // A0
+const MIDI_MAX = 108; // C8
+const W_KEY_W = 28;  // 흰건반 너비 px
+
+function isBlackKey(midi) {
+  return [1,3,6,8,10].includes(midi % 12);
+}
+
+function whiteIndex(midi) {
+  const wMap = {0:0, 2:1, 4:2, 5:3, 7:4, 9:5, 11:6};
+  const octave = Math.floor(midi / 12) - 1;
+  const noteInOct = midi % 12;
+  const absW = octave * 7 + (wMap[noteInOct] !== undefined ? wMap[noteInOct] : 0);
+  const a0Octave = Math.floor(21 / 12) - 1;
+  const a0W = a0Octave * 7 + wMap[21 % 12];
+  return absW - a0W;
+}
+
+let keyElements = {};
+
+function buildKeyboard() {
+  const kb = document.getElementById('keyboard');
+  kb.innerHTML = '';
+  keyElements = {};
+
+  let wCount = 0;
+  for (let midi = MIDI_MIN; midi <= MIDI_MAX; midi++) {
+    if (isBlackKey(midi)) continue;
+    const el = document.createElement('div');
+    el.className = 'w-key';
+    const octave = Math.floor((midi - 12) / 12);
+    el.title = NOTE_NAMES[midi % 12] + octave + ' (MIDI ' + midi + ')';
+    if (midi % 12 === 0) el.textContent = 'C' + octave;
+    el.dataset.midi = midi;
+    kb.appendChild(el);
+    keyElements[midi] = el;
+    wCount++;
+  }
+
+  kb.style.width = (wCount * (W_KEY_W + 1)) + 'px';
+
+  for (let midi = MIDI_MIN; midi <= MIDI_MAX; midi++) {
+    if (!isBlackKey(midi)) continue;
+    const el = document.createElement('div');
+    el.className = 'b-key';
+    const octave = Math.floor((midi - 12) / 12);
+    el.title = NOTE_NAMES[midi % 12] + octave + ' (MIDI ' + midi + ')';
+    el.dataset.midi = midi;
+    const prevWhiteIdx = whiteIndex(midi - 1);
+    const left = prevWhiteIdx * (W_KEY_W + 1) + W_KEY_W - 9;
+    el.style.left = left + 'px';
+    kb.appendChild(el);
+    keyElements[midi] = el;
+  }
+}
+
+function highlightKeys(fundamentalMidi, harmonicMidis) {
+  Object.values(keyElements).forEach(el => {
+    el.classList.remove('fundamental', 'harmonic');
+  });
+  harmonicMidis.forEach(m => {
+    if (keyElements[m]) keyElements[m].classList.add('harmonic');
+  });
+  if (fundamentalMidi !== null && keyElements[fundamentalMidi]) {
+    keyElements[fundamentalMidi].classList.remove('harmonic');
+    keyElements[fundamentalMidi].classList.add('fundamental');
+  }
+}
+
+function freqToMidi(freq) { return 69 + 12 * Math.log2(freq / 440); }
+
+function freqToNoteName(freq) {
+  const midi = freqToMidi(freq);
+  const midiRound = Math.round(midi);
+  const cents = Math.round((midi - midiRound) * 100);
+  const octave = Math.floor((midiRound - 12) / 12);
+  const name = NOTE_NAMES[((midiRound % 12) + 12) % 12];
+  return { name: name + octave, midi: midiRound, cents };
+}
+
+let audioCtx, analyser, source, rafId, isListening = false;
+const FFT_SIZE = 8192;
+let dataArray;
+
+async function toggleListening() {
+  if (!isListening) {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = FFT_SIZE;
+      analyser.smoothingTimeConstant = 0.75;
+      source = audioCtx.createMediaStreamSource(stream);
+      source.connect(analyser);
+      dataArray = new Float32Array(analyser.frequencyBinCount);
+      isListening = true;
+      document.getElementById('startBtn').textContent = '⏹ 분석 중지';
+      document.getElementById('startBtn').classList.add('active');
+      loop();
+    } catch(e) {
+      alert('마이크 접근 권한이 필요합니다: ' + e.message);
+    }
+  } else {
+    isListening = false;
+    cancelAnimationFrame(rafId);
+    if (audioCtx) { audioCtx.close(); audioCtx = null; }
+    document.getElementById('startBtn').textContent = '🎤 분석 시작';
+    document.getElementById('startBtn').classList.remove('active');
+  }
+}
+
+function detectPitch(freqData, sampleRate) {
+  const binHz = sampleRate / FFT_SIZE;
+  const minBin = Math.floor(27.5 / binHz);
+  const maxBin = Math.floor(4200 / binHz);
+  const len = freqData.length;
+  const mag = new Float32Array(len);
+  let maxMag = 0;
+  for (let i = 0; i < len; i++) {
+    mag[i] = Math.pow(10, freqData[i] / 20);
+    if (mag[i] > maxMag) maxMag = mag[i];
+  }
+  if (maxMag < 0.005) return null;
+  const hps = new Float32Array(maxBin - minBin);
+  for (let i = minBin; i < maxBin; i++) {
+    let prod = mag[i];
+    for (let h = 2; h <= 5; h++) {
+      const idx = Math.round(i * h);
+      if (idx < len) prod *= mag[idx];
+    }
+    hps[i - minBin] = prod;
+  }
+  let bestBin = 0, bestVal = 0;
+  for (let i = 0; i < hps.length; i++) {
+    if (hps[i] > bestVal) { bestVal = hps[i]; bestBin = i + minBin; }
+  }
+  if (bestBin > 0 && bestBin < len - 1) {
+    const a = mag[bestBin-1], b = mag[bestBin], c = mag[bestBin+1];
+    const delta = 0.5 * (a - c) / (a - 2*b + c + 1e-10);
+    return (bestBin + delta) * binHz;
+  }
+  return bestBin * binHz;
+}
+
+function getVolume(freqData) {
+  let sum = 0;
+  for (let i = 0; i < freqData.length; i++) sum += Math.pow(10, freqData[i] / 20);
+  return Math.sqrt(sum / freqData.length);
+}
+
+function analyzeHarmonics(fundamentalFreq, freqData, sampleRate) {
+  const binHz = sampleRate / FFT_SIZE;
+  const results = [];
+  for (let n = 1; n <= 16; n++) {
+    const targetFreq = fundamentalFreq * n;
+    if (targetFreq > sampleRate / 2) break;
+    const targetBin = Math.round(targetFreq / binHz);
+    const win = Math.max(2, Math.round(targetBin * 0.03));
+    let maxVal = -Infinity, maxBin = targetBin;
+    for (let b = Math.max(0, targetBin - win); b <= Math.min(freqData.length - 1, targetBin + win); b++) {
+      if (freqData[b] > maxVal) { maxVal = freqData[b]; maxBin = b; }
+    }
+    const actualFreq = maxBin * binHz;
+    const level = Math.pow(10, maxVal / 20);
+    const noteInfo = freqToNoteName(actualFreq);
+    results.push({
+      n, targetFreq, actualFreq, level,
+      noteName: noteInfo.name, midi: noteInfo.midi, cents: noteInfo.cents,
+      description: HARMONIC_INTERVALS[n - 1] || n + '배음'
+    });
+  }
+  return results;
+}
+
+function drawSpectrum(freqData, sampleRate, harmonics) {
+  const canvas = document.getElementById('spectrumCanvas');
+  const W = canvas.offsetWidth || 800;
+  canvas.width = W; canvas.height = 120;
+  const ctx = canvas.getContext('2d');
+  const binHz = sampleRate / FFT_SIZE;
+  const maxFreq = Math.min(5000, sampleRate / 2);
+  const maxBin = Math.floor(maxFreq / binHz);
+  ctx.fillStyle = '#0a0a1a'; ctx.fillRect(0, 0, W, 120);
+  ctx.strokeStyle = '#1a1a3a'; ctx.lineWidth = 1;
+  [500,1000,2000,3000,4000,5000].forEach(f => {
+    const x = (f / maxFreq) * W;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 120); ctx.stroke();
+    ctx.fillStyle = '#444'; ctx.font = '10px sans-serif';
+    ctx.fillText(f >= 1000 ? (f/1000)+'k' : f, x+2, 110);
+  });
+  const grad = ctx.createLinearGradient(0, 0, 0, 120);
+  grad.addColorStop(0, '#4a90e2'); grad.addColorStop(1, '#1a3a6e');
+  ctx.fillStyle = grad;
+  ctx.beginPath(); ctx.moveTo(0, 120);
+  for (let i = 0; i < maxBin; i++) {
+    const x = (i / maxBin) * W;
+    const norm = Math.max(0, (freqData[i] + 100) / 100);
+    ctx.lineTo(x, 120 - norm * 120);
+  }
+  ctx.lineTo(W, 120); ctx.closePath(); ctx.fill();
+  if (harmonics) harmonics.forEach(h => {
+    if (h.actualFreq > maxFreq) return;
+    const x = (h.actualFreq / maxFreq) * W;
+    const color = h.n === 1 ? '#ffcc44' : '#a0aaff';
+    ctx.strokeStyle = color; ctx.lineWidth = h.n === 1 ? 2 : 1;
+    ctx.setLineDash([4,3]);
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 120); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = color; ctx.font = 'bold 10px sans-serif';
+    ctx.fillText('H'+h.n, x+2, 20 + (h.n % 3) * 14);
+  });
+}
+
+function updateHarmonicsGrid(harmonics) {
+  const grid = document.getElementById('harmonicsGrid');
+  const maxLevel = Math.max(...harmonics.map(h => h.level), 0.001);
+  grid.innerHTML = '';
+  harmonics.forEach(h => {
+    const card = document.createElement('div');
+    card.className = 'harmonic-card' + (h.level > maxLevel * 0.05 ? ' active' : '');
+    const pct = Math.round((h.level / maxLevel) * 100);
+    card.innerHTML = `<div class="nth">${h.description}</div>
+      <div class="note-name">${h.noteName}</div>
+      <div class="freq-val">${h.actualFreq.toFixed(1)} Hz</div>
+      <div class="interval">${h.cents > 0 ? '+' : ''}${h.cents} cents</div>
+      <div class="level-bar"><div class="level-fill" style="width:${pct}%"></div></div>`;
+    grid.appendChild(card);
+  });
+}
+
+function loop() {
+  if (!isListening) return;
+  analyser.getFloatFrequencyData(dataArray);
+  const sampleRate = audioCtx.sampleRate;
+  const fundamentalFreq = detectPitch(dataArray, sampleRate);
+  const vol = getVolume(dataArray);
+  document.getElementById('volumeDisplay').textContent = vol < 0.01 ? '조용함' : vol < 0.05 ? '보통' : '강함';
+  if (fundamentalFreq && vol > 0.008) {
+    const noteInfo = freqToNoteName(fundamentalFreq);
+    document.getElementById('noteDisplay').textContent = noteInfo.name;
+    document.getElementById('freqDisplay').textContent = fundamentalFreq.toFixed(2) + ' Hz';
+    document.getElementById('deviationDisplay').textContent = (noteInfo.cents > 0 ? '+' : '') + noteInfo.cents + ' cents';
+    const harmonics = analyzeHarmonics(fundamentalFreq, dataArray, sampleRate);
+    updateHarmonicsGrid(harmonics);
+    drawSpectrum(dataArray, sampleRate, harmonics);
+    const fMidi = Math.max(MIDI_MIN, Math.min(MIDI_MAX, noteInfo.midi));
+    const hMidis = harmonics.slice(1).filter(h => h.midi >= MIDI_MIN && h.midi <= MIDI_MAX).map(h => h.midi);
+    highlightKeys(fMidi, hMidis);
+  } else {
+    document.getElementById('noteDisplay').textContent = '--';
+    document.getElementById('freqDisplay').textContent = '-- Hz';
+    document.getElementById('deviationDisplay').textContent = '-- cents';
+    drawSpectrum(dataArray, sampleRate, []);
+  }
+  rafId = requestAnimationFrame(loop);
+}
+
+buildKeyboard();
+</script>
+</body>
+</html>
